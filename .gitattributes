@@ -1,0 +1,13 @@
+* text=auto
+*.c   text eol=lf
+*.h   text eol=lf
+*.py  text eol=lf
+*.md  text eol=lf
+# CubeMX 工程文件是 CRLF，不加 -text 每次打开都会被标成全文改动
+*.ioc -text
+*.ld  -text
+*.uvprojx -text
+*.uvoptx  -text
+# 脚本必须保持 LF：CRLF 会让 #!/bin/sh 变成 `sh\r`，Git Bash 直接报 bad interpreter
+*.sh       -text
+.githooks/* -text

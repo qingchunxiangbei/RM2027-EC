@@ -1,0 +1,37 @@
+# 构建产物
+build/
+cmake-build-*/
+Debug/
+Release/
+*.elf
+*.bin
+*.hex
+*.map
+*.o
+*.d
+*.a
+*.su
+
+# Keil / MDK 生成文件（打开工程就会变，是最常见的冲突源）
+*DebugConfig*
+**/RTE/**
+*uvguix*
+*.uvguix.*
+Objects/
+Listings/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 本机临时文件
+*.log
+*.bak
+_scratch/
+
+# 主机侧校验产物
+build_host/
+_t.exe

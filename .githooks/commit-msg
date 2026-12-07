@@ -1,0 +1,27 @@
+#!/bin/sh
+# commit-msg 钩子：message 不合规就不让提交。
+# 启用方式（在仓库根目录执行一次）：
+#   git config core.hooksPath .githooks
+# 临时绕过（想清楚再用）：git commit --no-verify
+
+MSG_FILE="$1"
+
+# 找 python：Windows 上可能只有 py
+if command -v python >/dev/null 2>&1; then
+    PY=python
+elif command -v py >/dev/null 2>&1; then
+    PY=py
+else
+    echo "[commit-msg] 没找到 python，跳过 message 检查"
+    exit 0
+fi
+
+"$PY" "$(git rev-parse --show-toplevel)/tools/check_msg.py" --file "$MSG_FILE"
+STATUS=$?
+
+if [ $STATUS -ne 0 ]; then
+    echo ""
+    echo "提交被拦下了。改好 message 再提交，或参考 docs/03-提交规范.md"
+    exit 1
+fi
+exit 0
