@@ -8,3 +8,6 @@
 *.ld  -text
 *.uvprojx -text
 *.uvoptx  -text
+# 脚本必须保持 LF：CRLF 会让 #!/bin/sh 变成 `sh\r`，Git Bash 直接报 bad interpreter
+*.sh       -text
+.githooks/* -text
