@@ -1,0 +1,95 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "IntelliSense：生成 compile_commands.json",
+      "detail": "给 clangd 生成编译数据库（本机路径，不进仓库）；新增 .c/.cpp 模块后重跑一次",
+      "type": "shell",
+      "command": "python",
+      "args": ["tools/gen_compile_commands.py"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "silent",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "校验：中间件（mw_check）",
+      "detail": "用 Tests/hal_mock 的 HAL 桩编译 Middleware 全部 .cpp 并跑 6 组检查",
+      "type": "shell",
+      "command": "bash",
+      "args": ["tools/mw_check.sh"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": {
+        "owner": "cpp",
+        "fileLocation": ["relative", "${workspaceFolder}"],
+        "pattern": {
+          "regexp": "^(.*):(\\d+):(\\d+):\\s+(warning|error):\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "校验：算法+应用（host_check）",
+      "detail": "C 严格告警编译 + 应用层联调 + 算法等价模型校验",
+      "type": "shell",
+      "command": "bash",
+      "args": ["tools/host_check.sh"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": {
+        "owner": "cpp",
+        "fileLocation": ["relative", "${workspaceFolder}"],
+        "pattern": {
+          "regexp": "^(.*):(\\d+):(\\d+):\\s+(warning|error):\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "校验：全部（host_check + mw_check）",
+      "detail": "刷新 compile_commands.json → 跑算法+应用 → 跑中间件",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "IntelliSense：生成 compile_commands.json",
+        "校验：算法+应用（host_check）",
+        "校验：中间件（mw_check）"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    }
+  ]
+}
