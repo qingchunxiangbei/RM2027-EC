@@ -285,9 +285,7 @@ int main()
 
   std::printf("middleware checks: %d passed, %d failed\n", g_pass, g_fail);
 
-  // 结构尺寸也顺手确认（packed 帧 18 字节）
-  CHECK(sizeof(ec::VisionToGimbal) == 18u);
-  CHECK(sizeof(ec::GimbalToVision) == 18u);
+  // 帧结构 18 字节由 vision.cpp 的 static_assert 在编译期保证，这里不重复计数
 
   if (g_fail == 0) {
     std::printf("ALL PASS\n");
