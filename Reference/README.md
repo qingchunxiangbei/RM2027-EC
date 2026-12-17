@@ -7,10 +7,11 @@
 
 | 目录 | 是什么 | 来源 | 能不能改 |
 |---|---|---|---|
-| `cloned_tongji_sp_middleware/` | 同济大学 SuperPower 战队 25 赛季电控中间件（克隆快照） | https://github.com/HDMing6/sp_middleware | 本地随便改；改了会直接显示在 VS Code 源代码管理里，提交前看清改的是参考代码还是我们的 `Middleware/` |
+| `cloned_tongji_sp_middleware/` | 同济大学 SuperPower 战队 25 赛季电控中间件（克隆快照，**仅本机，不入库**） | https://github.com/HDMing6/sp_middleware | 本地随便改；已加进 `.gitignore`，不会被提交或推送 |
 
 克隆的元数据（仓库地址、commit、克隆日期、许可提醒）写在
 `cloned_tongji_sp_middleware/CLONED.md`，那份文件顶部也有同样的来源提示。
+这个目录**只在本地存在，不进 git 仓库**：新队友 clone 本仓库后不会有它，需要的话按 `CLONED.md` 里的地址自行克隆（同样放这里即可，不会被提交）。
 
 ## 它长什么样（先看哪）
 
@@ -29,6 +30,5 @@
 
 ## 许可与分发提醒
 
-- 上游仓库**没有 LICENSE 文件**，按版权默认规则不能随便重新分发；目前只放在队内仓库里当学习参考。
-- 如果以后要把本仓库公开到 GitHub，**先删掉 `cloned_tongji_sp_middleware/`（或取得上游作者许可）再公开**，别把别人的代码一起推出去。
+- 上游仓库**没有 LICENSE 文件**，按版权默认规则不能随便重新分发；所以本仓库**没有把它提交进 git**，只在各人本机留一份当学习参考。
 - 上游有用代码被引用进我们自己的模块时，在文件头写清「思路参考自 sp_middleware 的 xxx」，别整段照抄。

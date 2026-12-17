@@ -41,3 +41,6 @@ _t.exe
 
 # clangd 编译数据库（tools/gen_compile_commands.py 生成，含本机编译器绝对路径，不进仓库）
 compile_commands.json
+
+# 同济参考克隆：上游无 LICENSE，只留本地学习，不入库、不推送
+Reference/cloned_tongji_sp_middleware/

@@ -27,7 +27,7 @@ RM2027-EC/
 ├─ Tests/        主机侧校验：不开板也能跑的等价模型与单元测试（hal_mock/ 是中间件的 HAL 桩）
 ├─ tools/        脚本：commit message 检查、串口小工具
 ├─ docs/         分层约定 / 接口清单 / 提交规范 / VS Code 使用
-├─ Reference/    克隆的同济 sp_middleware 参考代码（非本队原创，不参与编译）
+├─ Reference/    同济 sp_middleware 参考克隆（非本队原创，不入库，仅本地）
 ├─ .vscode/      VS Code 工作区配置：校验任务、clangd 参数、推荐扩展
 └─ .githooks/    提交前自动检查（启用方式见 docs/03）
 ```
@@ -59,7 +59,7 @@ python tools/check_msg.py "feat(pid): 加积分分离，100rpm 超调从 18% 降
 - **提交到本地仓库**：打开仓库根目录 → 左侧「源代码管理」（`Ctrl+Shift+G`）→ 暂存改动 → 按 `类型(范围): 描述` 写 message → 点 ✓ 提交。message 不合规会被 `commit-msg` 钩子拦下（规则见 `docs/03-提交规范.md`）。
 - **跑校验**：`Ctrl+Shift+B` 依次刷新 `compile_commands.json`、跑 `host_check.sh` + `mw_check.sh`；只跑中间件用 `Tasks: Run Test Task`。
 - **C/C++ 跳转**：装 clangd 扩展，首次运行 `python tools/gen_compile_commands.py`（默认校验任务也会顺手刷新）。
-- **参考代码**：`Reference/cloned_tongji_sp_middleware/` 是从公开仓库克隆的同济 sp_middleware（命名空间 `sp::`，非本队原创、不参与本工程编译）。来源、commit、许可提醒见 `Reference/README.md`。
+- **参考代码**：`Reference/cloned_tongji_sp_middleware/` 是从公开仓库克隆的同济 sp_middleware（命名空间 `sp::`，非本队原创、不参与本工程编译）。它**只在本地保留、不入库**（已写进 `.gitignore`）；来源、commit、许可提醒见 `Reference/README.md`。
 - 详细步骤（打开、切分支、提交、跑校验）：`docs/04-VSCode使用.md`。
 
 ## 我要做什么

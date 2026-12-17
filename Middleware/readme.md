@@ -3,7 +3,8 @@
 面向本队板子（STM32F303RBT6 + AT8236 ×4 + MG310 + BMI055 + MS200）的薄封装层。
 组织方式参考同济 SuperPower 的 `sp_middleware`（命名空间 + 四大类 + 构造注入 HAL 句柄），
 **代码全部按本板原理图重写**；同济原版只作为参考克隆在
-`Reference/cloned_tongji_sp_middleware/`（命名空间 `sp::`），供对照学习，不参与本工程编译。
+`Reference/cloned_tongji_sp_middleware/`（命名空间 `sp::`），供对照学习，不参与本工程编译；
+该目录**只在本机保留，不入库**（`.gitignore` 已忽略）。
 
 - 命名空间：`ec::`
 - 头文件包含方式：把本目录加进 include 路径，然后 `#include "io/servo/servo.hpp"`

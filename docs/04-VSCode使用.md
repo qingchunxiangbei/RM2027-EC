@@ -55,6 +55,6 @@ bash tools/host_check.sh  # 算法/应用：C 严格告警 + 联调 + 模型
 ## 5. 哪些目录别乱提交
 
 - `Reference/cloned_tongji_sp_middleware/` 是**克隆来的同济参考代码**（详见 `Reference/README.md`），
-  改了它也会出现在「更改」里，提交前看清路径；不确定就先别一起提交。
+  **不入库、只在本机保留**（已加进 `.gitignore`，提交时不会带上它）。
 - `build_host/` 是校验产物，已被 `.gitignore` 忽略，不会进暂存区。
 - `Core/`（CubeMX 生成物）只由一个人负责，别顺手提交自己生成的版本。
