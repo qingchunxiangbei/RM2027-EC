@@ -1,0 +1,297 @@
+// 中间件主机侧检查：用 Tests/hal_mock 的 HAL 桩编译运行，不需要板子与 ARM 编译器
+// 运行：sh tools/mw_check.sh
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#include "io/buzzer/buzzer.hpp"
+#include "io/laser/laser.hpp"
+#include "io/servo/servo.hpp"
+#include "io/vision/vision.hpp"
+#include "motor/at8236/at8236.hpp"
+#include "motor/encoder/encoder.hpp"
+#include "tools/crc16/crc16.hpp"
+#include "uart.h"
+
+static int g_pass = 0;
+static int g_fail = 0;
+
+#define CHECK(cond)                                                      \
+  do {                                                                   \
+    if (cond) {                                                          \
+      ++g_pass;                                                          \
+    } else {                                                             \
+      ++g_fail;                                                          \
+      std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);        \
+    }                                                                    \
+  } while (0)
+
+static bool near_f(float a, float b, float eps = 1e-4f)
+{
+  return std::fabs(a - b) <= eps;
+}
+
+// 1. CRC16：标准向量 + 末尾小端校验
+static void test_crc16()
+{
+  const char * s = "123456789";
+  const uint16_t c = ec::crc16(reinterpret_cast<const uint8_t *>(s), 9u);
+  CHECK(c == 0x29B1u);
+
+  uint8_t frame[11];
+  std::memcpy(frame, s, 9);
+  frame[9] = (uint8_t)(c & 0xFFu);
+  frame[10] = (uint8_t)(c >> 8);
+  CHECK(ec::verify_crc16(frame, 11u));
+
+  frame[3] ^= 0x01u;
+  CHECK(!ec::verify_crc16(frame, 11u));
+}
+
+// 2. Servo：起振、预分频/周期、角度→CCR、越界夹紧、停振
+static void test_servo()
+{
+  TIM_TypeDef tim = {};
+  TIM_HandleTypeDef htim;
+  htim.Instance = &tim;
+
+  ec::Servo servo(&htim, TIM_CHANNEL_1, 72e6f, 180.0f);
+  CHECK(tim.pwm_on_mask == 0u);
+
+  servo.start();
+  CHECK((tim.pwm_on_mask & 1u) != 0u);
+
+  servo.set(90.0f);
+  CHECK(tim.PSC == 71u);
+  CHECK(tim.ARR == 19999u);
+  CHECK(tim.CCR[0] == 1500u);
+
+  servo.set(0.0f);
+  CHECK(tim.CCR[0] == 500u);
+  servo.set(180.0f);
+  CHECK(tim.CCR[0] == 2500u);
+  servo.set(360.0f);  // 超上限夹到 2500
+  CHECK(tim.CCR[0] == 2500u);
+  servo.set(-30.0f);  // 超下限夹到 500
+  CHECK(tim.CCR[0] == 500u);
+
+  servo.stop();
+  CHECK((tim.pwm_on_mask & 1u) == 0u);
+}
+
+// 3. AT8236：占空比映射、方向脚、越界夹紧、reverse_dir
+static void test_at8236()
+{
+  TIM_TypeDef tim = {};
+  tim.ARR = 999u;  // 1000 个 tick 一个周期
+  TIM_HandleTypeDef htim;
+  htim.Instance = &tim;
+  GPIO_TypeDef gpioc = {};
+
+  ec::At8236 m1(&htim, TIM_CHANNEL_1, &gpioc, 0x0001u);
+  m1.start();
+  CHECK((tim.pwm_on_mask & 1u) != 0u);
+
+  m1.set(0.5f, true);
+  CHECK(tim.CCR[0] == 500u);
+  CHECK((gpioc.ODR & 0x0001u) == 0u);  // 正转 → 方向脚低
+
+  m1.set(0.5f, false);
+  CHECK(tim.CCR[0] == 500u);
+  CHECK((gpioc.ODR & 0x0001u) != 0u);  // 反转 → 方向脚高
+
+  m1.set(2.0f, true);  // 超上限夹到 1.0
+  CHECK(tim.CCR[0] == 1000u);
+  m1.set(-1.0f, true);  // 超下限夹到 0
+  CHECK(tim.CCR[0] == 0u);
+
+  m1.stop();
+  CHECK(tim.CCR[0] == 0u);
+
+  // 反装电机：正转时方向脚翻转
+  ec::At8236 m2(&htim, TIM_CHANNEL_2, &gpioc, 0x0002u, true);
+  m2.set(0.25f, true);
+  CHECK((gpioc.ODR & 0x0002u) != 0u);
+  m2.set(0.25f, false);
+  CHECK((gpioc.ODR & 0x0002u) == 0u);
+}
+
+// 4. Encoder：增量/累计/角速度、16 位回绕、dt<=0 归零
+static void test_encoder()
+{
+  TIM_TypeDef tim = {};
+  TIM_HandleTypeDef htim;
+  htim.Instance = &tim;
+
+  ec::Encoder enc(&htim, 40000.0f);  // 500 线 × 4 × 20
+  enc.start();
+  CHECK(tim.encoder_on == 1u);
+
+  tim.CNT = 100u;
+  const float w = enc.update(0.001f);
+  // 100 计数 / 40000 × 2π / 0.001 s = 15.708 rad/s
+  CHECK(near_f(w, 15.70796f, 0.01f));
+  CHECK(enc.delta() == 100);
+  CHECK(enc.total() == 100);
+  CHECK(enc.radps() == w);
+
+  // 跨越 16 位回绕：65500 → 36 实际是 +72（65500→65535→0→36）
+  tim.CNT = 65500u;
+  enc.update(0.001f);  // 从 100 到 65500：按有符号 16 位差值是 -136
+  CHECK(enc.delta() == -136);
+  tim.CNT = 36u;
+  enc.update(0.001f);
+  CHECK(enc.delta() == 72);
+
+  // 静止 / 非法 dt
+  enc.update(0.0f);
+  CHECK(enc.radps() == 0.0f);
+
+  enc.reset();
+  CHECK(enc.total() == 0);
+  CHECK(enc.delta() == 0);
+  CHECK(tim.CNT == 0u);
+}
+
+// 5. Laser / Buzzer：电平开关、反相配置、上电默认关
+static void test_gpio_io()
+{
+  GPIO_TypeDef gpioc = {};
+  GPIO_TypeDef gpiob = {};
+
+  ec::Laser laser(&gpioc, (uint16_t)(1u << 13));
+  CHECK((gpioc.ODR & (1u << 13)) == 0u);  // 构造即关
+  laser.on();
+  CHECK((gpioc.ODR & (1u << 13)) != 0u);
+  CHECK(laser.is_on());
+  laser.off();
+  CHECK((gpioc.ODR & (1u << 13)) == 0u);
+  CHECK(!laser.is_on());
+
+  ec::Buzzer bz(&gpiob, (uint16_t)(1u << 12));
+  CHECK((gpiob.ODR & (1u << 12)) == 0u);
+  bz.on();
+  CHECK((gpiob.ODR & (1u << 12)) != 0u);
+  bz.off();
+  CHECK((gpiob.ODR & (1u << 12)) == 0u);
+
+  // active_high=false：开 = 输出低
+  ec::Laser inv(&gpioc, (uint16_t)(1u << 12), false);
+  inv.on();
+  CHECK((gpioc.ODR & (1u << 12)) == 0u);
+  inv.off();
+  CHECK((gpioc.ODR & (1u << 12)) != 0u);
+}
+
+// 6. VisionLink：逐字节收帧、CRC 错帧拒绝、掉线判断、发送帧结构与失败返回
+static void test_vision()
+{
+  UART_HandleTypeDef huart;
+  huart.id = 3;
+  ec::VisionLink link(&huart);
+
+  CHECK(!link.connected(200u));
+
+  // 组一帧合法的 VisionToGimbal
+  ec::VisionToGimbal tx;
+  std::memset(&tx, 0, sizeof(tx));
+  tx.head[0] = ec::VISION_HEAD_0;
+  tx.head[1] = ec::VISION_HEAD_1;
+  tx.mode = 2u;
+  tx.fire = 1u;
+  tx.yaw = 12.5f;
+  tx.pitch = -3.25f;
+  tx.distance = 1.75f;
+  tx.crc16 = ec::crc16(reinterpret_cast<const uint8_t *>(&tx), 16u);
+
+  const uint8_t * raw = reinterpret_cast<const uint8_t *>(&tx);
+  mock_tick_set(1000u);
+  bool got = false;
+  for (uint32_t i = 0u; i < ec::VISION_FRAME_LEN; ++i) {
+    const bool r = link.feed(raw[i]);
+    if (i + 1u < ec::VISION_FRAME_LEN) {
+      CHECK(!r);
+    } else {
+      got = r;
+    }
+  }
+  CHECK(got);
+  CHECK(link.mode() == 2u);
+  CHECK(link.fire());
+  CHECK(near_f(link.yaw(), 12.5f, 1e-6f));
+  CHECK(near_f(link.pitch(), -3.25f, 1e-6f));
+  CHECK(near_f(link.distance(), 1.75f, 1e-6f));
+  CHECK(link.rx_frames() == 1u);
+  CHECK(link.rx_errors() == 0u);
+  CHECK(link.connected(200u));
+
+  // 超时：1300 - 1000 = 300 > 200
+  mock_tick_set(1300u);
+  CHECK(!link.connected(200u));
+
+  // 改一个数据字节 → CRC 失败，不计入合法帧
+  uint8_t bad[ec::VISION_FRAME_LEN];
+  std::memcpy(bad, raw, ec::VISION_FRAME_LEN);
+  bad[5] ^= 0x01u;
+  for (uint32_t i = 0u; i < ec::VISION_FRAME_LEN; ++i) {
+    CHECK(!link.feed(bad[i]));
+  }
+  CHECK(link.rx_errors() == 1u);
+  CHECK(link.rx_frames() == 1u);
+
+  // 帧头前有杂字节 / 连续 0xA5：重新对齐后仍能收下
+  CHECK(!link.feed(0x00u));
+  CHECK(!link.feed(0xA5u));
+  CHECK(!link.feed(0xA5u));
+  CHECK(!link.feed(0x5Au));
+  for (uint32_t i = 2u; i + 1u < ec::VISION_FRAME_LEN; ++i) {
+    CHECK(!link.feed(raw[i]));
+  }
+  CHECK(link.feed(raw[ec::VISION_FRAME_LEN - 1u]));
+  CHECK(link.rx_frames() == 2u);
+
+  // 下行发送：18 字节、帧头、CRC、字段、失败返回 -1
+  mock_uart_reset();
+  mock_uart_force_fail(0);
+  CHECK(link.send(2u, 0u, 45.0f, -5.5f, 180.0f) == 0);
+  CHECK(mock_uart_last_len == 18u);
+  CHECK(mock_uart_last_tx[0] == ec::VISION_HEAD_0);
+  CHECK(mock_uart_last_tx[1] == ec::VISION_HEAD_1);
+  CHECK(ec::verify_crc16(mock_uart_last_tx, ec::VISION_FRAME_LEN));
+
+  ec::GimbalToVision out;
+  std::memcpy(&out, mock_uart_last_tx, sizeof(out));
+  CHECK(out.mode == 2u);
+  CHECK(out.state == 0u);
+  CHECK(near_f(out.yaw, 45.0f, 1e-6f));
+  CHECK(near_f(out.pitch, -5.5f, 1e-6f));
+  CHECK(near_f(out.chassis_yaw, 180.0f, 1e-6f));
+
+  mock_uart_force_fail(1);
+  CHECK(link.send(0u, 0u, 0.0f, 0.0f, 0.0f) == -1);
+  mock_uart_force_fail(0);
+}
+
+int main()
+{
+  test_crc16();
+  test_servo();
+  test_at8236();
+  test_encoder();
+  test_gpio_io();
+  test_vision();
+
+  std::printf("middleware checks: %d passed, %d failed\n", g_pass, g_fail);
+
+  // 结构尺寸也顺手确认（packed 帧 18 字节）
+  CHECK(sizeof(ec::VisionToGimbal) == 18u);
+  CHECK(sizeof(ec::GimbalToVision) == 18u);
+
+  if (g_fail == 0) {
+    std::printf("ALL PASS\n");
+    return 0;
+  }
+  return 1;
+}
