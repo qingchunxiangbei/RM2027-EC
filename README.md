@@ -11,6 +11,7 @@
 |---|---|---|
 | `Algo/` | 可用 | 5 个模块，模型校验 32 项 + 应用层联调 10 项全过 |
 | `Bsp/` | **只有接口声明** | 等板子到手才能写真实现，`.h` 里的函数签名是四个人分工的依据 |
+| `Middleware/` | **可用（C++）** | 面向 HAL 的薄封装：AT8236 电机、编码器、舵机、激光、蜂鸣器、视觉链路 + CRC16；主机侧桩测试 6 组全过 |
 | `App/` | 骨架 | 只写了任务调度与状态机的接线，逻辑待填 |
 | `Core/` | 未生成 | 由 CubeMX 生成，**只由一个人负责** |
 
@@ -21,8 +22,9 @@ RM2027-EC/
 ├─ App/          应用层：模式切换、任务调度、裁判系统逻辑。不碰寄存器，不写数学
 ├─ Algo/         算法层：PID / 麦轮逆解 / 云台自稳 / 状态机 / CRC8。纯 C，不 include 任何 HAL 头
 ├─ Bsp/          板级层：电机 PWM、编码器、IMU、串口、CAN。唯一允许出现 HAL 的地方
+├─ Middleware/   中间件（C++）：io/motor/tools 三类，构造时注入 HAL 句柄，按本板引脚写（见 Middleware/readme.md）
 ├─ Core/         CubeMX 生成物（.ioc + main.c + 中断）。只由一人改
-├─ Tests/        主机侧校验：不开板也能跑的等价模型与单元测试
+├─ Tests/        主机侧校验：不开板也能跑的等价模型与单元测试（hal_mock/ 是中间件的 HAL 桩）
 ├─ tools/        脚本：commit message 检查、串口小工具
 ├─ docs/         分层约定 / 接口清单 / 提交规范
 └─ .githooks/    提交前自动检查（启用方式见 docs/03）
@@ -35,6 +37,12 @@ RM2027-EC/
 ```bash
 # 主机侧算法校验（不需要板子、不需要交叉编译器）
 python Tests/model_check.py
+
+# 主机侧一键校验（C 严格告警编译 + 逻辑联调 + 模型）
+sh tools/host_check.sh
+
+# 主机侧中间件校验（用 hal_mock 桩编译中间件全部 .cpp，跑 6 组检查）
+sh tools/mw_check.sh
 
 # 检查一条 commit message 合不合规
 python tools/check_msg.py "feat(pid): 加积分分离，100rpm 超调从 18% 降到 6%"
@@ -61,3 +69,4 @@ python tools/check_msg.py "feat(pid): 加积分分离，100rpm 超调从 18% 降
 - `docs/01-分层约定.md` — 每一层能写什么、不能写什么
 - `docs/02-接口清单.md` — Bsp 对外提供哪些函数，谁负责实现
 - `docs/03-提交规范.md` — message 格式、分支命名、冲突处理
+- `Middleware/readme.md` — 中间件模块清单、本板引脚映射、怎么接进 CubeMX 工程
