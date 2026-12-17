@@ -1,0 +1,19 @@
+{
+  "files.encoding": "utf8",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "editor.detectIndentation": true,
+  "editor.tabSize": 4,
+  "git.enabled": true,
+  "git.autofetch": false,
+  "clangd.arguments": [
+    "--query-driver=**",
+    "--background-index"
+  ],
+  "search.exclude": {
+    "**/build_host": true
+  },
+  "files.watcherExclude": {
+    "**/build_host/**": true
+  }
+}

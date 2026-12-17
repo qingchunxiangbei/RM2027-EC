@@ -21,7 +21,10 @@ Objects/
 Listings/
 
 # IDE / OS
-.vscode/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/extensions.json
 .idea/
 .DS_Store
 Thumbs.db
@@ -35,3 +38,6 @@ _scratch/
 # 主机侧校验产物
 build_host/
 _t.exe
+
+# clangd 编译数据库（tools/gen_compile_commands.py 生成，含本机编译器绝对路径，不进仓库）
+compile_commands.json
