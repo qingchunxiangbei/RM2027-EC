@@ -13,6 +13,7 @@
 #include "motor/at8236/at8236.hpp"
 #include "motor/encoder/encoder.hpp"
 #include "tools/crc16/crc16.hpp"
+#include "tools/heartbeat/heartbeat.hpp"
 #include "uart.h"
 
 static int g_pass = 0;
@@ -274,6 +275,123 @@ static void test_vision()
   mock_uart_force_fail(0);
 }
 
+// 7. Heartbeat：边界判活、掉线只报一次、重新喂恢复、回绕、表满与摘除
+struct HbProbe
+{
+  int hits;
+  int last_id;
+};
+
+static void on_hb_timeout(int id, void * ctx)
+{
+  HbProbe * p = static_cast<HbProbe *>(ctx);
+  if (p != nullptr) {
+    ++p->hits;
+    p->last_id = id;
+  }
+}
+
+static void test_heartbeat()
+{
+  ec::Heartbeat hb;
+  CHECK(hb.count() == 0);
+
+  // 非法参数与非法句柄
+  CHECK(hb.add(0u, 1000u, nullptr, nullptr) == -1);
+  CHECK(!hb.feed(-1, 1000u));
+  CHECK(!hb.feed(0, 1000u));
+  CHECK(!hb.feed(99, 1000u));
+  CHECK(!hb.alive(0, 1000u));
+  CHECK(hb.timeouts(0) == 0u);
+  CHECK(!hb.remove(0));
+
+  HbProbe p = {0, -1};
+  const int hb_slow = hb.add(200u, 1000u, on_hb_timeout, &p);
+  const int hb_fast = hb.add(50u, 1000u, on_hb_timeout, &p);
+  CHECK(hb_slow == 0);
+  CHECK(hb_fast == 1);
+  CHECK(hb.count() == 2);
+
+  // 刚好等于时限仍算活着，超 1 ms 才算掉线
+  CHECK(hb.alive(hb_slow, 1200u));
+  CHECK(!hb.alive(hb_slow, 1201u));
+  CHECK(hb.alive(hb_fast, 1050u));
+  CHECK(!hb.alive(hb_fast, 1051u));
+
+  // poll：只有 fast 超时，回调一次；再 poll 不重复报
+  CHECK(hb.poll(1200u) == 1);
+  CHECK(p.hits == 1);
+  CHECK(p.last_id == hb_fast);
+  CHECK(hb.timeouts(hb_fast) == 1u);
+  CHECK(hb.timeouts(hb_slow) == 0u);
+  CHECK(hb.alive(hb_slow, 1200u));  // slow 仍活着
+  CHECK(hb.poll(1200u) == 0);
+  CHECK(p.hits == 1);
+
+  // 重新喂：恢复存活，下一次超时还能再报
+  CHECK(hb.feed(hb_fast, 1250u));
+  CHECK(hb.feed(hb_slow, 1250u));  // slow 必须在 1300 前喂，否则它会在 1300 掉线
+  CHECK(hb.alive(hb_fast, 1300u));  // 1300 恰好是 fast 的 50 ms 边界
+  CHECK(hb.poll(1300u) == 0);
+  CHECK(hb.poll(1350u) == 1);  // fast：1350 - 1250 = 100 > 50，再次掉线
+  CHECK(p.hits == 2);
+  CHECK(p.last_id == hb_fast);
+  CHECK(hb.timeouts(hb_fast) == 2u);
+  CHECK(hb.timeouts(hb_slow) == 0u);
+  CHECK(hb.poll(1351u) == 0);
+
+  // slow 在 1250 喂过，1450 是时限边界：1450 还活着，1451 掉线并回调
+  CHECK(hb.alive(hb_slow, 1450u));
+  CHECK(hb.poll(1450u) == 0);
+  CHECK(hb.poll(1451u) == 1);
+  CHECK(p.hits == 3);
+  CHECK(p.last_id == hb_slow);
+  CHECK(hb.timeouts(hb_slow) == 1u);
+
+  // 多个对象同时超时 + 无回调也能正常工作
+  ec::Heartbeat hb2;
+  HbProbe p2 = {0, -1};
+  const int a2 = hb2.add(100u, 0u, on_hb_timeout, &p2);
+  const int b2 = hb2.add(100u, 0u, nullptr, nullptr);
+  const int c2 = hb2.add(1000u, 0u, on_hb_timeout, &p2);
+  CHECK(a2 == 0 && b2 == 1 && c2 == 2);
+  CHECK(hb2.poll(101u) == 2);
+  CHECK(p2.hits == 1);
+  CHECK(hb2.timeouts(b2) == 1u);
+  CHECK(hb2.poll(101u) == 0);
+
+  // 32 位毫秒回绕：0xFFFFFFF0 喂过，0x000000B8 时刚好过了 0xC8 = 200 ms
+  ec::Heartbeat hb3;
+  HbProbe p3 = {0, -1};
+  const int w3 = hb3.add(200u, 0xFFFFFF00u, on_hb_timeout, &p3);
+  CHECK(w3 == 0);
+  CHECK(!hb3.alive(w3, 0x0000007Fu));      // 383 ms > 200
+  CHECK(hb3.poll(0x00000100u) == 1);       // 512 ms > 200
+  CHECK(p3.hits == 1);
+  CHECK(hb3.feed(w3, 0xFFFFFFF0u));
+  CHECK(hb3.alive(w3, 0x000000B8u));       // 回绕后 200 ms，边界仍活
+  CHECK(!hb3.alive(w3, 0x000000B9u));      // 201 ms
+  CHECK(hb3.poll(0x000000B9u) == 1);
+  CHECK(p3.hits == 2);
+  CHECK(hb3.timeouts(w3) == 2u);
+
+  // 表满 / 摘除 / 空位复用
+  ec::Heartbeat hb4;
+  for (int i = 0; i < ec::Heartbeat::MAX_WATCHERS; ++i) {
+    CHECK(hb4.add(10u, 0u, nullptr, nullptr) == i);
+  }
+  CHECK(hb4.count() == ec::Heartbeat::MAX_WATCHERS);
+  CHECK(hb4.add(10u, 0u, nullptr, nullptr) == -1);
+  CHECK(hb4.remove(3));
+  CHECK(!hb4.remove(3));
+  CHECK(hb4.count() == ec::Heartbeat::MAX_WATCHERS - 1);
+  CHECK(!hb4.feed(3, 1u));
+  CHECK(!hb4.alive(3, 1u));
+  CHECK(hb4.add(10u, 0u, nullptr, nullptr) == 3);
+  CHECK(hb4.count() == ec::Heartbeat::MAX_WATCHERS);
+  CHECK(hb4.feed(3, 1u));
+}
+
 int main()
 {
   test_crc16();
@@ -282,6 +400,7 @@ int main()
   test_encoder();
   test_gpio_io();
   test_vision();
+  test_heartbeat();
 
   std::printf("middleware checks: %d passed, %d failed\n", g_pass, g_fail);
 

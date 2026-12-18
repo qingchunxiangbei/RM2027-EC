@@ -1,5 +1,5 @@
 #!/bin/sh
-# 主机侧中间件校验：用 Tests/hal_mock 的 HAL 桩编译并跑 6 组检查。
+# 主机侧中间件校验：用 Tests/hal_mock 的 HAL 桩编译并跑 7 组检查。
 # 不需要板子、不需要 ARM 编译器、不需要 CubeMX。
 #   用法：sh tools/mw_check.sh
 set -e
@@ -20,6 +20,7 @@ $CXX $FLAGS -IMiddleware -ITests/hal_mock \
     Middleware/motor/at8236/at8236.cpp \
     Middleware/motor/encoder/encoder.cpp \
     Middleware/tools/crc16/crc16.cpp \
+    Middleware/tools/heartbeat/heartbeat.cpp \
     Tests/hal_mock/hal_mock.cpp \
     Tests/test_middleware.cpp
 
