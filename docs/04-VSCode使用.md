@@ -39,12 +39,12 @@ VS Code 左下角状态栏点当前分支名（如 `main`）→ 选择「创建�
 
 ## 4. 一键跑主机校验
 
-- `Ctrl+Shift+B`：默认构建任务 = 先刷新 `compile_commands.json`（给 clangd 用），再 `host_check.sh`（算法 + 应用联调 + 模型），最后 `mw_check.sh`（中间件 6 组桩测试）。
+- `Ctrl+Shift+B`：默认构建任务 = 先刷新 `compile_commands.json`（给 clangd 用），再 `host_check.sh`（算法 + 应用联调 + 模型），最后 `mw_check.sh`（中间件 8 组桩测试）。
 - 只跑中间件：`Ctrl+Shift+P` → 输入 `Tasks: Run Test Task`（运行测试任务）→ 选「校验：中间件（mw_check）」。
 - 也可以开终端手敲：
 
 ```bash
-bash tools/mw_check.sh    # 中间件：124 项检查
+bash tools/mw_check.sh    # 中间件：236 项检查
 bash tools/host_check.sh  # 算法/应用：C 严格告警 + 联调 + 模型
 ```
 

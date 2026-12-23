@@ -17,7 +17,7 @@
 | `io/` | 单片机与板外设之间的交互：舵机、激光笔、蜂鸣器、上位机链路 | `servo` `laser` `buzzer` `vision` |
 | `motor/` | 电机与编码器相关 | `at8236`（四路驱动） `encoder`（四路编码器） |
 | `referee/` | 裁判系统相关 | **暂缺**：校内赛没有裁判系统硬件，原理图也没留裁判串口 |
-| `tools/` | 机器人控制常用的工具算法 | `crc16` `heartbeat` |
+| `tools/` | 机器人控制常用的工具算法 | `crc16` `heartbeat` `topic` |
 
 > `tools/` 里**没有** PID / 麦轮 / 云台自稳 / 状态机——这些已经在 `Algo/` 里（纯 C、主机上能跑测试），
 > 中间件不重复造。`Algo/crc8.c` 与这里的 `crc16` 是两套不同用途的校验，各管各的协议。
@@ -119,6 +119,7 @@ void tick_1ms() {
 | Encoder | `motor/encoder/` | 定时器编码器模式：增量、累计、角速度 |
 | CRC16 | `tools/crc16/` | CRC-16/CCITT-FALSE（poly 0x1021, init 0xFFFF） |
 | Heartbeat | `tools/heartbeat/` | 心跳守护：任务/链路定期 `feed()`，超时由 `poll()` 回调一次进安全状态 |
+| Topic | `tools/topic/` | 类型安全的话题（发布/订阅，只留最新一份）：模块之间不互相 include（头文件模板，无 .cpp） |
 
 ## 主机侧校验（不需要板子、不需要 ARM 编译器）
 
@@ -126,5 +127,5 @@ void tick_1ms() {
 sh tools/mw_check.sh
 ```
 
-用 `Tests/hal_mock/` 里的 HAL 桩编译中间件全部 `.cpp` 并跑 7 组检查：
-CRC 标准向量、舵机限位与 CCR、AT8236 占空比与方向、编码器 16 位回绕、激光/蜂鸣器电平、视觉帧收发与错帧拒绝、心跳守护边界与掉线回调。
+用 `Tests/hal_mock/` 里的 HAL 桩编译中间件全部 `.cpp` 并跑 8 组检查：
+CRC 标准向量、舵机限位与 CCR、AT8236 占空比与方向、编码器 16 位回绕、激光/蜂鸣器电平、视觉帧收发与错帧拒绝、心跳守护边界与掉线回调、话题发布/订阅与退订复用。

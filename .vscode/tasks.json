@@ -19,7 +19,7 @@
     },
     {
       "label": "校验：中间件（mw_check）",
-      "detail": "用 Tests/hal_mock 的 HAL 桩编译 Middleware 全部 .cpp 并跑 6 组检查",
+      "detail": "用 Tests/hal_mock 的 HAL 桩编译 Middleware 全部 .cpp 并跑 8 组检查",
       "type": "shell",
       "command": "bash",
       "args": ["tools/mw_check.sh"],
