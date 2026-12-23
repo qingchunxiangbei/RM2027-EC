@@ -1,5 +1,5 @@
 #!/bin/sh
-# 主机侧中间件校验：用 Tests/hal_mock 的 HAL 桩编译并跑 7 组检查。
+# 主机侧中间件校验：用 Tests/hal_mock 的 HAL 桩编译并跑 8 组检查。
 # 不需要板子、不需要 ARM 编译器、不需要 CubeMX。
 #   用法：sh tools/mw_check.sh
 set -e

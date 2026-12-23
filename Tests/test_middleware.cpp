@@ -14,6 +14,7 @@
 #include "motor/encoder/encoder.hpp"
 #include "tools/crc16/crc16.hpp"
 #include "tools/heartbeat/heartbeat.hpp"
+#include "tools/topic/topic.hpp"
 #include "uart.h"
 
 static int g_pass = 0;
@@ -392,6 +393,92 @@ static void test_heartbeat()
   CHECK(hb4.feed(3, 1u));
 }
 
+// 8. Topic：发布/订阅、只留最新、各订阅者独立进度、退订复用、满表
+struct TopicMsg
+{
+  uint8_t mode;
+  float yaw;
+  float dist;
+};
+
+static void test_topic()
+{
+  ec::Topic<TopicMsg, 2> t;
+  CHECK(t.seq() == 0u);
+  CHECK(t.subscribers() == 0);
+
+  TopicMsg out;
+  out.mode = 9u;
+  out.yaw = 1.0f;
+  out.dist = 2.0f;
+  CHECK(!t.peek(out));
+  CHECK(out.mode == 9u);  // 没有数据时 peek 不许改 out
+  CHECK(!t.read(0, out));
+  CHECK(!t.read(-1, out));
+  CHECK(!t.unsubscribe(0));
+
+  const int s0 = t.subscribe();
+  const int s1 = t.subscribe();
+  const int s2 = t.subscribe();
+  CHECK(s0 == 0 && s1 == 1);
+  CHECK(s2 == -1);  // 表满
+  CHECK(t.subscribers() == 2);
+  CHECK(!t.read(s0, out));  // 尚未发布
+
+  TopicMsg m;
+  m.mode = 1u;
+  m.yaw = 10.5f;
+  m.dist = 3.25f;
+  CHECK(t.publish(m) == 1u);
+  CHECK(t.seq() == 1u);
+
+  // 连发两条只留最新一条
+  m.mode = 2u;
+  m.yaw = -5.0f;
+  m.dist = 1.0f;
+  CHECK(t.publish(m) == 2u);
+  CHECK(t.peek(out));
+  CHECK(out.mode == 2u);
+  CHECK(near_f(out.yaw, -5.0f, 1e-6f));
+  CHECK(near_f(out.dist, 1.0f, 1e-6f));
+
+  // 每个订阅者各记各的进度；没新数据时 read 返回 false 且不动 out
+  CHECK(t.read(s0, out));
+  CHECK(out.mode == 2u);
+  out.mode = 77u;
+  CHECK(!t.read(s0, out));
+  CHECK(out.mode == 77u);
+  CHECK(t.read(s1, out));
+  CHECK(out.mode == 2u);
+
+  // 退订 → 槽位 0 复用；新订阅者能读到当前最新（第 3 条），读一次后就没了
+  m.mode = 3u;
+  m.yaw = 0.5f;
+  m.dist = 0.25f;
+  CHECK(t.publish(m) == 3u);
+  CHECK(t.unsubscribe(s0));
+  CHECK(!t.unsubscribe(s0));
+  CHECK(t.subscribers() == 1);
+  const int s3 = t.subscribe();
+  CHECK(s3 == 0);
+  CHECK(t.read(s3, out));
+  CHECK(out.mode == 3u);
+  CHECK(!t.read(s3, out));
+
+  // s1 读过第 2 条，第 3 条还没读 → 能读到第 3 条
+  CHECK(t.read(s1, out));
+  CHECK(out.mode == 3u);
+
+  // 默认模板参数 4 个槽：第 5 个返回 -1
+  ec::Topic<int> t4;
+  CHECK(t4.subscribe() == 0);
+  CHECK(t4.subscribe() == 1);
+  CHECK(t4.subscribe() == 2);
+  CHECK(t4.subscribe() == 3);
+  CHECK(t4.subscribe() == -1);
+  CHECK(t4.subscribers() == 4);
+}
+
 int main()
 {
   test_crc16();
@@ -401,6 +488,7 @@ int main()
   test_gpio_io();
   test_vision();
   test_heartbeat();
+  test_topic();
 
   std::printf("middleware checks: %d passed, %d failed\n", g_pass, g_fail);
 
