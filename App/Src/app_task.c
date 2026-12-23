@@ -4,10 +4,11 @@
   * @brief   应用层接线：Bsp 的数据 → Algo 的算法 → Bsp 的输出
   *
   * 这一层只做三件事：判断（能不能开）、调度（什么时候算）、搬运（数据往哪走）。
-  * 出现的每个数字都要能回答「这个值从哪来」，所以常量集中放在文件顶部。
+  * 出现的每个数字都要能回答「这个值从哪来」，所以常量集中放在 App/Inc/app_config.h。
   ******************************************************************************
   */
 #include "app_task.h"
+#include "app_config.h"
 
 #include "robot_fsm.h"
 #include "pid.h"
@@ -20,31 +21,21 @@
 #include "bsp_servo.h"
 #include "bsp_rc.h"
 
-/* ---------------------------------------------------------------- 常量 */
-/* 车体几何：机械组给最终值之前，这里全部是估值，改动必须同步到
- * docs/02-接口清单.md 的标定记录里，否则「为什么直行会偏」永远说不清 */
+/* ---------------------------------------------------------------- 配置 */
+/* 所有可调常数都在 App/Inc/app_config.h（单一事实来源）；这里只把结构体实例
+ * 按配置填好，不要再往这个文件里塞数字。改参数请改 app_config.h。 */
 static const chassis_geom_t s_geom = {
-    0.150f,   /* half_wheelbase  前后轮距的一半 (m) */
-    0.180f,   /* half_track      左右轮距的一半 (m) */
-    0.040f    /* wheel_radius    轮半径 (m)，65mm 轮填 0.0325 */
+    APP_GEOM_HALF_WHEELBASE_M,   /* half_wheelbase  前后轮距的一半 (m) */
+    APP_GEOM_HALF_TRACK_M,       /* half_track      左右轮距的一半 (m) */
+    APP_GEOM_WHEEL_RADIUS_M      /* wheel_radius    轮半径 (m) */
 };
 
 static const gimbal_cfg_t s_servo = {
-    -90.0f,   /* servo_min_deg */
-    +90.0f,   /* servo_max_deg */
-    500.0f,   /* pulse_min_us */
-    2500.0f   /* pulse_max_us */
+    APP_SERVO_MIN_DEG,           /* servo_min_deg */
+    APP_SERVO_MAX_DEG,           /* servo_max_deg */
+    APP_SERVO_PULSE_MIN_US,      /* pulse_min_us */
+    APP_SERVO_PULSE_MAX_US       /* pulse_max_us */
 };
-
-#define APP_MAX_WHEEL_RADPS   40.0f    /* 单轮上限，超了按比例缩，不是截断 */
-#define APP_PID_OUT_LIMIT   1000.0f    /* PID 输出归一化到 ±1000，再折算占空比 */
-#define APP_PID_I_LIMIT      800.0f    /* 积分分离门限（输出饱和前先掐积分） */
-#define APP_SERVO_TICK_HZ 1000000.0f   /* 1 MHz 计数 → CCR 等于微秒数 */
-#define APP_CMD_SPEED_SCALE   1.2f     /* 摇杆推到底 = 1.2 m/s */
-#define APP_CMD_YAW_SCALE     3.0f     /* 摇杆推到底 = 3.0 rad/s */
-#define APP_RC_TIMEOUT_MS     150u
-#define APP_ESTOP_HOLD_MS     300u
-#define APP_LOOP_MS             1u
 
 /* ---------------------------------------------------------------- 状态 */
 static robot_fsm_t  s_fsm;
@@ -56,7 +47,7 @@ static float        s_pitch_target;  /* 云台俯仰目标（度） */
 static float app_rc_deadzone(float v)
 {
     /* 摇杆中位有 3%~5% 的抖动，不设死区车会自己缓慢漂 */
-    const float dz = 0.05f;
+    const float dz = APP_RC_DEADZONE;
     if (v > -dz && v < dz) {
         return 0.0f;
     }
