@@ -41,10 +41,10 @@ RM2027-EC/
 python Tests/model_check.py
 
 # 主机侧一键校验（C 严格告警编译 + 逻辑联调 + 模型）
-sh tools/host_check.sh
+bash tools/host_check.sh
 
 # 主机侧中间件校验（用 hal_mock 桩编译中间件全部 .cpp，跑 8 组检查）
-sh tools/mw_check.sh
+bash tools/mw_check.sh
 
 # 检查一条 commit message 合不合规
 python tools/check_msg.py "feat(pid): 加积分分离，100rpm 超调从 18% 降到 6%"
