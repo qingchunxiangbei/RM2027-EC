@@ -1,161 +1,98 @@
 /**
   ******************************************************************************
   * @file    robot_fsm.c
-  * @brief   整车状态机实现
+  * @brief   【伪代码 · 你来改】整车状态机实现
+  *
+  * 转移规则表在头文件 Algo/Inc/robot_fsm.h 的 fsm_handle 注释里（照那张表写）
+  * 判卷：bash tools/host_check.sh
+  *    - test_app [1] 上电后必须停在 MANUAL 且四路输出为 0
+  *    - test_app [3] 遥控失联 150ms → 必须进 ESTOP 且占空比全为 0
+  * 示例：docs/91-答案示例.md 的「robot_fsm.c」一节（或 git show main:Algo/Src/robot_fsm.c）
   ******************************************************************************
   */
 #include "robot_fsm.h"
 
 void fsm_init(robot_fsm_t *f, uint32_t rc_timeout_ms, uint32_t estop_min_hold_ms)
 {
-    if (f == 0)
+    /* 伪代码：
+     *   (1) 若 f 为空 -> return
+     *   (2) f->state = FSM_INIT
+     *   (3) f->rc_quiet_ms = 0u
+     *   (4) f->rc_timeout_ms = rc_timeout_ms
+     *   (5) f->estop_hold_ms = 0u
+     *   (6) f->estop_min_hold_ms = estop_min_hold_ms
+     */
+    (void)rc_timeout_ms;
+    (void)estop_min_hold_ms;
+    if (f != 0)
     {
-        return;
+        f->state = FSM_INIT;
     }
-
-    f->state             = FSM_INIT;
-    f->rc_quiet_ms       = 0u;
-    f->rc_timeout_ms     = rc_timeout_ms;
-    f->estop_hold_ms     = 0u;
-    f->estop_min_hold_ms = estop_min_hold_ms;
 }
 
 fsm_event_t fsm_tick(robot_fsm_t *f, uint32_t dt_ms, int rc_alive)
 {
-    fsm_event_t ev = EV_NONE;
-
-    if (f == 0)
-    {
-        return EV_NONE;
-    }
-
-    /* 遥控静默计时只对"需要跟人走"的状态有意义 */
-    if ((f->state == FSM_MANUAL) || (f->state == FSM_AUTO))
-    {
-        if (rc_alive != 0)
-        {
-            f->rc_quiet_ms = 0u;          /* 收到帧，静默计时清零 */
-        }
-        else
-        {
-            f->rc_quiet_ms += dt_ms;
-            if ((f->rc_timeout_ms > 0u) && (f->rc_quiet_ms >= f->rc_timeout_ms))
-            {
-                ev = EV_RC_LOST;
-            }
-        }
-    }
-    else
-    {
-        f->rc_quiet_ms = 0u;
-    }
-
-    if (f->state == FSM_ESTOP)
-    {
-        f->estop_hold_ms += dt_ms;
-    }
-
-    return ev;
+    /* 伪代码：
+     *   局部变量: fsm_event_t ev = EV_NONE;
+     *   (1) 若 f 为空 -> return EV_NONE
+     *   (2) 若 state 是 MANUAL 或 AUTO:
+     *           若 rc_alive != 0 -> rc_quiet_ms = 0
+     *           否则 -> rc_quiet_ms += dt_ms
+     *                   若 rc_timeout_ms > 0 且 rc_quiet_ms >= rc_timeout_ms
+     *                       ev = EV_RC_LOST
+     *       否则（其它状态）-> rc_quiet_ms = 0
+     *   (3) 若 state == FSM_ESTOP -> estop_hold_ms += dt_ms
+     *   (4) return ev
+     */
+    (void)f;
+    (void)dt_ms;
+    (void)rc_alive;
+    return EV_NONE;
 }
 
 fsm_state_t fsm_handle(robot_fsm_t *f, fsm_event_t ev)
 {
+    /* 伪代码：
+     *   (1) 若 f 为空 -> return FSM_FAULT
+     *   (2) switch (ev):
+     *       EV_INIT_DONE : 若 state == INIT  -> state = MANUAL;  rc_quiet_ms = 0; estop_hold_ms = 0
+     *       EV_CMD_ESTOP : 任意状态 -> state = ESTOP; estop_hold_ms = 0
+     *       EV_FAULT     : 任意状态 -> state = FAULT; estop_hold_ms = 0
+     *       EV_CMD_RESET :
+     *           state == ESTOP: 只有 estop_hold_ms >= estop_min_hold_ms 才
+     *                           -> state = INIT; rc_quiet_ms = 0; estop_hold_ms = 0
+     *           state == FAULT: -> state = INIT; rc_quiet_ms = 0; estop_hold_ms = 0
+     *           其它状态: 忽略
+     *       EV_CMD_AUTO  : 若 state == MANUAL -> state = AUTO
+     *       EV_CMD_MANUAL: 若 state == AUTO   -> state = MANUAL; rc_quiet_ms = 0
+     *       EV_RC_LOST   : 若 state 是 MANUAL 或 AUTO -> state = ESTOP; estop_hold_ms = 0
+     *       EV_NONE / default: 什么也不做
+     *   (3) return f->state
+     */
+    (void)ev;
     if (f == 0)
     {
         return FSM_FAULT;
     }
-
-    switch (ev)
-    {
-        case EV_INIT_DONE:
-            if (f->state == FSM_INIT)
-            {
-                f->state         = FSM_MANUAL;
-                f->rc_quiet_ms   = 0u;
-                f->estop_hold_ms = 0u;
-            }
-            break;
-
-        case EV_CMD_ESTOP:
-            /* 从任何状态都可以进急停，包括已经在急停时再按一次（重计时） */
-            f->state         = FSM_ESTOP;
-            f->estop_hold_ms = 0u;
-            break;
-
-        case EV_FAULT:
-            /* 故障优先级高于手动/自动，但不覆盖已有急停的计时语义 */
-            f->state         = FSM_FAULT;
-            f->estop_hold_ms = 0u;
-            break;
-
-        case EV_CMD_RESET:
-            if (f->state == FSM_ESTOP)
-            {
-                /* 保持时间不够时忽略复位请求，避免抖动误触发 */
-                if (f->estop_hold_ms >= f->estop_min_hold_ms)
-                {
-                    f->state         = FSM_INIT;
-                    f->rc_quiet_ms   = 0u;
-                    f->estop_hold_ms = 0u;
-                }
-            }
-            else if (f->state == FSM_FAULT)
-            {
-                /* 故障只能"重启式"恢复：回到 INIT 重新做一遍自检 */
-                f->state         = FSM_INIT;
-                f->rc_quiet_ms   = 0u;
-                f->estop_hold_ms = 0u;
-            }
-            else
-            {
-                /* 手动/自动下收到复位请求，忽略 */
-            }
-            break;
-
-        case EV_CMD_AUTO:
-            if (f->state == FSM_MANUAL)
-            {
-                f->state = FSM_AUTO;
-            }
-            break;
-
-        case EV_CMD_MANUAL:
-            if (f->state == FSM_AUTO)
-            {
-                f->state       = FSM_MANUAL;
-                f->rc_quiet_ms = 0u;
-            }
-            break;
-
-        case EV_RC_LOST:
-            if ((f->state == FSM_MANUAL) || (f->state == FSM_AUTO))
-            {
-                f->state         = FSM_ESTOP;
-                f->estop_hold_ms = 0u;
-            }
-            break;
-
-        case EV_NONE:
-        default:
-            break;
-    }
-
     return f->state;
 }
 
 uint8_t fsm_drive_enabled(fsm_state_t s)
 {
-    /* 只有手动和自动允许输出，其余四个状态一律输出 0 */
-    return ((s == FSM_MANUAL) || (s == FSM_AUTO)) ? 1u : 0u;
+    /* 伪代码：
+     *   return (s == FSM_MANUAL || s == FSM_AUTO) ? 1u : 0u
+     */
+    (void)s;
+    return 0u;
 }
 
 const char *fsm_state_name(fsm_state_t s)
 {
-    static const char *const names[] = { "INIT", "MANUAL", "AUTO", "ESTOP", "FAULT" };
-
-    if ((uint8_t)s > (uint8_t)FSM_FAULT)
-    {
-        return "?";
-    }
-    return names[s];
+    /* 伪代码：
+     *   名字表（按枚举顺序）: "INIT", "MANUAL", "AUTO", "ESTOP", "FAULT"
+     *   若 (uint8_t)s > (uint8_t)FSM_FAULT -> return "?"
+     *   return 名字表[s]
+     */
+    (void)s;
+    return "?";
 }

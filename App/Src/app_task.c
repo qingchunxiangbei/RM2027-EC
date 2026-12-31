@@ -1,173 +1,113 @@
 /**
   ******************************************************************************
   * @file    app_task.c
-  * @brief   应用层接线：Bsp 的数据 → Algo 的算法 → Bsp 的输出
+  * @brief   【伪代码 · 你来改】应用层接线：Bsp 的数据 → Algo 的算法 → Bsp 的输出
   *
   * 这一层只做三件事：判断（能不能开）、调度（什么时候算）、搬运（数据往哪走）。
-  * 出现的每个数字都要能回答「这个值从哪来」，所以常量集中放在 App/Inc/app_config.h。
+  * 数字一律来自 App/Inc/app_config.h，不要在这个文件里写魔法数。
+  *
+  * 判卷：bash tools/host_check.sh —— Tests/test_app.c 五组：
+  *   [1] 上电：app_init() 后状态 = FSM_MANUAL，四路占空比 0
+  *   [2] 推杆前进：有通道占空比 > 2%
+  *   [3] 遥控失联 150ms：状态 = FSM_ESTOP，四路占空比 0
+  *   [4] 20ms 任务：两路舵机 CCR 落在 500..2500
+  *   [5] 摇杆 3% 死区内：四路输出 0
+  * 示例：docs/91-答案示例.md 的「app_task.c」一节（或 git show main:App/Src/app_task.c）
   ******************************************************************************
   */
 #include "app_task.h"
-#include "app_config.h"
 
-#include "robot_fsm.h"
-#include "pid.h"
-#include "mecanum.h"
-#include "gimbal.h"
+/* ============================================================================
+ * 伪代码（这一个文件最长，按 0 → 4 的顺序写；下面提到的名字都要你补出来）
+ * ----------------------------------------------------------------------------
+ * 0) 补 include:
+ *      app_config.h, robot_fsm.h, pid.h, mecanum.h, gimbal.h,
+ *      bsp_motor.h, bsp_encoder.h, bsp_imu.h, bsp_servo.h, bsp_rc.h
+ * 1) 两个文件级常量结构体（用 app_config.h 里的宏填，别写数字）:
+ *      static const chassis_geom_t s_geom  = { APP_GEOM_HALF_WHEELBASE_M,
+ *                                              APP_GEOM_HALF_TRACK_M,
+ *                                              APP_GEOM_WHEEL_RADIUS_M };
+ *      static const gimbal_cfg_t   s_servo = { APP_SERVO_MIN_DEG, APP_SERVO_MAX_DEG,
+ *                                              APP_SERVO_PULSE_MIN_US, APP_SERVO_PULSE_MAX_US };
+ * 2) 文件级状态:
+ *      static robot_fsm_t s_fsm;
+ *      static pid_t       s_pid[4];
+ *      static float       s_yaw_target;    // 云台锁定的世界朝向（度）
+ *      static float       s_pitch_target;  // 云台俯仰目标（度）
+ * 3) 两个 static 小助手（写在 app_init 前面）:
+ *    app_rc_deadzone(v):
+ *        若 -APP_RC_DEADZONE < v < APP_RC_DEADZONE -> return 0.0f
+ *        否则 return v
+ *    app_drive(vx, vy, wz):
+ *        cmd = { vx, vy, wz }
+ *        mecanum_inverse(&s_geom, cmd, &tgt)
+ *        (void)mecanum_limit(&tgt, APP_MAX_WHEEL_RADPS)
+ *        for i = 0..BSP_MOTOR_NUM-1:
+ *            meas = bsp_encoder_get_rpm(i)
+ *            out  = pid_update(&s_pid[i], tgt.w[i], meas, (float)APP_LOOP_MS / 1000.0f)
+ *            duty = out / APP_PID_OUT_LIMIT            // -1.0 .. +1.0
+ *            若 duty >= 0 -> dir = BSP_MOTOR_DIR_FWD
+ *            否则         -> dir = BSP_MOTOR_DIR_REV;  duty = -duty
+ *            (void)bsp_motor_set(i, duty, dir)
+ * 4) 四个对外函数：见下面各自的函数体
+ * ========================================================================== */
 
-#include "bsp_motor.h"
-#include "bsp_encoder.h"
-#include "bsp_imu.h"
-#include "bsp_servo.h"
-#include "bsp_rc.h"
-
-/* ---------------------------------------------------------------- 配置 */
-/* 所有可调常数都在 App/Inc/app_config.h（单一事实来源）；这里只把结构体实例
- * 按配置填好，不要再往这个文件里塞数字。改参数请改 app_config.h。 */
-static const chassis_geom_t s_geom = {
-    APP_GEOM_HALF_WHEELBASE_M,   /* half_wheelbase  前后轮距的一半 (m) */
-    APP_GEOM_HALF_TRACK_M,       /* half_track      左右轮距的一半 (m) */
-    APP_GEOM_WHEEL_RADIUS_M      /* wheel_radius    轮半径 (m) */
-};
-
-static const gimbal_cfg_t s_servo = {
-    APP_SERVO_MIN_DEG,           /* servo_min_deg */
-    APP_SERVO_MAX_DEG,           /* servo_max_deg */
-    APP_SERVO_PULSE_MIN_US,      /* pulse_min_us */
-    APP_SERVO_PULSE_MAX_US       /* pulse_max_us */
-};
-
-/* ---------------------------------------------------------------- 状态 */
-static robot_fsm_t  s_fsm;
-static pid_t        s_pid[4];
-static float        s_yaw_target;    /* 云台锁定的世界朝向（度） */
-static float        s_pitch_target;  /* 云台俯仰目标（度） */
-
-/* ---------------------------------------------------------------- 内部 */
-static float app_rc_deadzone(float v)
-{
-    /* 摇杆中位有 3%~5% 的抖动，不设死区车会自己缓慢漂 */
-    const float dz = APP_RC_DEADZONE;
-    if (v > -dz && v < dz) {
-        return 0.0f;
-    }
-    return v;
-}
-
-static void app_drive(float vx, float vy, float wz)
-{
-    wheel_speed_t tgt;
-    chassis_vel_t cmd;
-    int i;
-
-    cmd.vx = vx;
-    cmd.vy = vy;
-    cmd.wz = wz;
-
-    mecanum_inverse(&s_geom, cmd, &tgt);
-    (void)mecanum_limit(&tgt, APP_MAX_WHEEL_RADPS);
-
-    for (i = 0; i < BSP_MOTOR_NUM; i++) {
-        float meas = bsp_encoder_get_rpm(i);
-        float out  = pid_update(&s_pid[i], tgt.w[i], meas, (float)APP_LOOP_MS / 1000.0f);
-        float duty = out / APP_PID_OUT_LIMIT;   /* −1.0 .. +1.0 */
-        bsp_motor_dir_t dir;
-
-        if (duty >= 0.0f) {
-            dir = BSP_MOTOR_DIR_FWD;
-        } else {
-            dir = BSP_MOTOR_DIR_REV;
-            duty = -duty;
-        }
-        (void)bsp_motor_set(i, duty, dir);
-    }
-}
-
-/* ---------------------------------------------------------------- 对外 */
 int app_init(void)
 {
-    int i;
-
-    bsp_motor_init();
-    bsp_motor_stop_all();          /* 先确保输出为 0，再谈别的 */
-    bsp_encoder_init();
-    bsp_servo_init();
-    bsp_servo_center();
-    bsp_rc_init();
-
-    if (bsp_imu_init() != 0) {
-        /* IMU 失败不阻止启动，但云台自稳必须禁用 —— 没有姿态还去补偿
-         * 会把舵机打到限位，比不补偿更危险 */
-        s_pitch_target = 0.0f;
-        s_yaw_target = 0.0f;
-    }
-
-    for (i = 0; i < BSP_MOTOR_NUM; i++) {
-        pid_init(&s_pid[i], 1.0f, 25.0f, 0.0f,
-                 -APP_PID_OUT_LIMIT, APP_PID_OUT_LIMIT, APP_PID_I_LIMIT);
-    }
-
-    fsm_init(&s_fsm, APP_RC_TIMEOUT_MS, APP_ESTOP_HOLD_MS);
-    fsm_handle(&s_fsm, EV_INIT_DONE);
+    /* 伪代码：
+     *   (1) 先让外设全停住: bsp_motor_init(); bsp_motor_stop_all();
+     *       bsp_encoder_init();
+     *       bsp_servo_init(); bsp_servo_center();
+     *       bsp_rc_init();
+     *   (2) 若 bsp_imu_init() != 0:
+     *           s_yaw_target = 0; s_pitch_target = 0;   // 不拦启动，但关掉自稳
+     *   (3) for i = 0..BSP_MOTOR_NUM-1:
+     *           pid_init(&s_pid[i], 1.0f, 25.0f, 0.0f,
+     *                    -APP_PID_OUT_LIMIT, APP_PID_OUT_LIMIT, APP_PID_I_LIMIT);
+     *   (4) fsm_init(&s_fsm, APP_RC_TIMEOUT_MS, APP_ESTOP_HOLD_MS);
+     *       (void)fsm_handle(&s_fsm, EV_INIT_DONE);        // 送进 MANUAL
+     *   (5) return 0;
+     */
     return 0;
 }
 
 void app_1khz(void)
 {
-    float x = 0.0f;
-    float y = 0.0f;
-    float w = 0.0f;
-    int   rc = bsp_rc_get_axes(&x, &y, &w);
-    fsm_event_t ev = fsm_tick(&s_fsm, APP_LOOP_MS, (rc == 0) ? 1 : 0);
-
-    if (ev != EV_NONE) {
-        (void)fsm_handle(&s_fsm, ev);
-    }
-    if (bsp_rc_estop_active() != 0) {
-        (void)fsm_handle(&s_fsm, EV_CMD_ESTOP);
-    }
-
-    /* 唯一允许驱动的判断点。放在这里而不是散在各处，
-     * 是为了让「什么情况下车能动」只有一个答案 */
-    if (fsm_drive_enabled(s_fsm.state) == 0) {
-        bsp_motor_stop_all();
-        return;
-    }
-
-    app_drive(app_rc_deadzone(y) * APP_CMD_SPEED_SCALE,
-              app_rc_deadzone(x) * APP_CMD_SPEED_SCALE,
-              app_rc_deadzone(w) * APP_CMD_YAW_SCALE);
+    /* 伪代码：
+     *   局部变量: float x = 0, y = 0, w = 0;  int rc;  fsm_event_t ev;
+     *   (1) rc = bsp_rc_get_axes(&x, &y, &w)
+     *       ev = fsm_tick(&s_fsm, APP_LOOP_MS, (rc == 0) ? 1 : 0)
+     *       若 ev != EV_NONE -> (void)fsm_handle(&s_fsm, ev)
+     *   (2) 若 bsp_rc_estop_active() != 0 -> (void)fsm_handle(&s_fsm, EV_CMD_ESTOP)
+     *   (3) 若 fsm_drive_enabled(s_fsm.state) == 0:
+     *           bsp_motor_stop_all();  return;      // 唯一允许驱动的判断点
+     *   (4) app_drive( app_rc_deadzone(y) * APP_CMD_SPEED_SCALE,   // y 是前后
+     *                  app_rc_deadzone(x) * APP_CMD_SPEED_SCALE,   // x 是左右
+     *                  app_rc_deadzone(w) * APP_CMD_YAW_SCALE );
+     */
 }
 
 void app_20ms(void)
 {
-    float chassis_yaw = 0.0f;
-    float chassis_pitch = 0.0f;
-    float out_yaw = 0.0f;
-    float out_pitch = 0.0f;
-
-    if (fsm_drive_enabled(s_fsm.state) == 0) {
-        bsp_servo_center();
-        return;
-    }
-    if (bsp_imu_get_euler(&chassis_yaw, &chassis_pitch) != 0) {
-        return;   /* 本周期没有新数据，保持上一帧输出，不要清零 */
-    }
-
-    /* 目标朝向跟着底盘走 = 不自稳；目标朝向不变 = 自稳。
-     * 这里先用「锁定上电时的朝向」，后续接遥控拨杆切换 */
-    if (s_yaw_target == 0.0f && s_pitch_target == 0.0f) {
-        s_yaw_target = chassis_yaw;
-    }
-
-    gimbal_solve(&s_servo, s_yaw_target, s_pitch_target,
-                 chassis_yaw, chassis_pitch, &out_yaw, &out_pitch);
-
-    (void)bsp_servo_set_ccr(0, gimbal_deg_to_ccr(&s_servo, out_yaw, APP_SERVO_TICK_HZ));
-    (void)bsp_servo_set_ccr(1, gimbal_deg_to_ccr(&s_servo, out_pitch, APP_SERVO_TICK_HZ));
+    /* 伪代码：
+     *   局部变量: float chassis_yaw = 0, chassis_pitch = 0;
+     *             float out_yaw = 0, out_pitch = 0;
+     *   (1) 若 fsm_drive_enabled(s_fsm.state) == 0 -> bsp_servo_center();  return
+     *   (2) 若 bsp_imu_get_euler(&chassis_yaw, &chassis_pitch) != 0
+     *           -> return      // 这一拍没新数据：保持上一帧输出，别清零
+     *   (3) 若 s_yaw_target == 0 且 s_pitch_target == 0
+     *           -> s_yaw_target = chassis_yaw     // 上电第一次：锁定当前朝向
+     *   (4) gimbal_solve(&s_servo, s_yaw_target, s_pitch_target,
+     *                    chassis_yaw, chassis_pitch, &out_yaw, &out_pitch)
+     *   (5) (void)bsp_servo_set_ccr(0, gimbal_deg_to_ccr(&s_servo, out_yaw,   APP_SERVO_TICK_HZ))
+     *       (void)bsp_servo_set_ccr(1, gimbal_deg_to_ccr(&s_servo, out_pitch, APP_SERVO_TICK_HZ))
+     */
 }
 
 int app_get_state(void)
 {
-    return (int)s_fsm.state;
+    /* 伪代码：
+     *   return (int)s_fsm.state;
+     */
+    return 0;
 }
