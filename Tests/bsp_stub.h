@@ -13,4 +13,10 @@ void         stub_set_attitude(float yaw_deg, float pitch_deg);
 float        stub_get_duty(int ch);
 uint32_t     stub_get_ccr(int ch);
 
+/* v1 新增四模块的读写口（D02 合同 / D03 起测试用） */
+int          stub_get_led_status(void);
+void         stub_get_led_rgb(uint8_t *r, uint8_t *g, uint8_t *b);
+void         stub_nf04_push(const uint8_t *data, uint8_t len);
+void         stub_set_sense(float volt, float amp, float degc);
+
 #endif /* BSP_STUB_H */
